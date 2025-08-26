@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Find the Odd Peter</title>
+  <style>
+    :root{
+      --bg1:#0b0f19; --bg2:#11172a; --accent:#00ffd1; --accent2:#8ab4ff; --warn:#ffcc00; --text:#e6e9f4;
+    }
+    html, body { margin:0; height:100%; overflow:hidden; background:radial-gradient(1200px 700px at 20% 10%, var(--bg2), var(--bg1)); color:var(--text); font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; }
+    .hud{ position:fixed; top:14px; left:50%; transform:translateX(-50%); display:flex; gap:14px; align-items:center; padding:8px 12px; border-radius:12px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); backdrop-filter: blur(10px); box-shadow:0 12px 32px rgba(0,0,0,0.25); z-index:3; font-size:13px; }
+    .hud .title{ font-weight:800; letter-spacing:.3px; text-transform:uppercase; font-size:12px; color:var(--accent); }
+    .chip{ padding:4px 10px; border-radius:999px; border:1px solid rgba(255,255,255,0.18); background:rgba(138,180,255,0.10); color:var(--accent2); }
+    .btn{ cursor:pointer; padding:7px 10px; border-radius:10px; border:1px solid rgba(255,255,255,0.18); background:linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.03)); color:var(--text); font-weight:700; font-size:12px; }
+    .btn:hover{ transform:translateY(-1px); }
+
+    #scene { display:block; width:100%; height:100%; }
+    #victory { position:fixed; inset:0; display:grid; place-items:center; background:radial-gradient(900px 600px at 50% 40%, rgba(16,185,129,0.16), rgba(0,0,0,0.6)); color:#fff; font-size:2em; opacity:0; pointer-events:none; transition:opacity .28s; z-index:4; }
+    #victory.show { opacity:1; pointer-events:auto; }
+    #victory .card{ text-align:center; padding:24px 22px; border-radius:16px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.18); backdrop-filter:blur(10px); box-shadow:0 30px 100px rgba(0,0,0,0.45); }
+    #victory .card h2{ margin:0 0 8px 0; font-size:28px; color:var(--accent); }
+    #victory .card p{ margin:0 0 14px 0; font-size:14px; opacity:.85; }
+
+    .fx:before{ content:""; position:fixed; inset:0; pointer-events:none; background:repeating-linear-gradient(0deg, rgba(255,255,255,0.03) 0px, rgba(255,255,255,0.03) 1px, transparent 2px, transparent 3px); mix-blend-mode:overlay; }
+    .fx:after{ content:""; position:fixed; inset:0; pointer-events:none; background:radial-gradient(80% 60% at 50% 50%, transparent 60%, rgba(0,0,0,0.35) 100%); }
+  </style>
+</head>
+<body class="fx">
+  <div class="hud">
+    <span class="title">Find the Odd Peter</span>
+    <span class="chip">Sprites: <b id="count">200</b></span>
+    <span>Misses: <b id="miss">0</b></span>
+    <span>Found: <b id="found">no</b></span>
+    <button class="btn" id="reshuffle">Reshuffle</button>
+  </div>
+
+  <canvas id="scene"></canvas>
+  <div id="victory"><div class="card"><h2>Victory!</h2><p>You found the odd one.</p><button class="btn" id="again">Play Again</button></div></div>
+
+  <script>
+    const canvas=document.getElementById('scene');
+    const ctx=canvas.getContext('2d');
+    let W,H,DPR;
+    function fit(){ DPR=Math.min(2, window.devicePixelRatio||1); W=window.innerWidth; H=window.innerHeight; canvas.width=W*DPR; canvas.height=H*DPR; ctx.setTransform(DPR,0,0,DPR,0,0); }
+    fit(); window.addEventListener('resize',fit);
+
+    // --- Assets ---
+    const img=new Image();
+    img.src='peter.png';
+    let imageReady=false;
+    img.onload=()=>{ imageReady=true; init(); };
+    img.onerror=()=>{ console.warn('Image not found, showing placeholders'); init(); };
+
+    // Wrong-click sounds (alternate)
+    const wrongSounds=[
+      new Audio('ya-ba.mp3'),
+      new Audio('peter-griffin-aww.mp3'),
+      new Audio('Taaa Daaaahh... 4.mp3')
+    ];
+    wrongSounds.forEach(a=>{ a.preload='auto'; a.volume=0.9; });
+    let wrongIndex=0;
+
+    // Victory sound
+    const victorySound=new Audio('peter-griffin-stupid_CTqFS3d.mp3');
+
+    const COUNT=200; const SIZE=130;
+    document.getElementById('count').textContent = COUNT;
+    let sprites=[],specialId; let misses=0; let found=false;
+
+    function makeSprites(){
+      sprites=[]; specialId=Math.floor(Math.random()*COUNT);
+      const ratio=imageReady && img.naturalWidth>0 ? img.naturalHeight/img.naturalWidth : 1;
+      for(let i=0;i<COUNT;i++){
+        const w=SIZE,h=SIZE*ratio;
+        sprites.push({id:i,x:Math.random()*(W-w),y:Math.random()*(H-h),w,h,vx:(Math.random()<0.5?-1:1)*0.38,vy:(Math.random()<0.5?-1:1)*0.38,flip:i===specialId,removed:false});
+      }
+    }
+
+    function init(){ makeSprites(); cancelAnimationFrame(raf); raf=requestAnimationFrame(loop); }
+
+    function draw(){
+      ctx.clearRect(0,0,W,H);
+      const specials = sprites.filter(s=>s.id===specialId && !s.removed);
+      const normals  = sprites.filter(s=>s.id!==specialId && !s.removed);
+
+      for(const s of specials){
+        step(s);
+        ctx.save(); ctx.translate(s.x+s.w,s.y); ctx.scale(-1,1);
+        if(imageReady) ctx.drawImage(img,0,0,s.w,s.h); else { ctx.fillStyle='#8b9'; ctx.fillRect(0,0,s.w,s.h);} ctx.restore();
+      }
+      for(const s of normals){
+        step(s);
+        if(imageReady) ctx.drawImage(img,s.x,s.y,s.w,s.h); else { ctx.fillStyle='#9aa4b2'; ctx.fillRect(s.x,s.y,s.w,s.h);} 
+      }
+    }
+
+    function step(s){
+      s.x+=s.vx; s.y+=s.vy;
+      if(s.x<0||s.x+s.w>W) s.vx*=-1;
+      if(s.y<0||s.y+s.h>H) s.vy*=-1;
+    }
+
+    function loop(){ draw(); raf=requestAnimationFrame(loop); }
+    let raf=requestAnimationFrame(loop);
+
+    function hitTest(x,y){
+      for (let i=sprites.length-1; i>=0; i--){ const s=sprites[i]; if (s.removed||s.id===specialId) continue; if (x>=s.x&&x<=s.x+s.w&&y>=s.y&&y<=s.y+s.h) return s; }
+      const s = sprites.find(s=>!s.removed && s.id===specialId);
+      if (s && x>=s.x&&x<=s.x+s.w&&y>=s.y&&y<=s.y+s.h) return s;
+      return null;
+    }
+
+    function playWrong(){
+      const a = wrongSounds[wrongIndex % wrongSounds.length];
+      wrongIndex++;
+      try{ a.currentTime=0; const p=a.play(); if(p&&p.catch) p.catch(()=>{}); }catch(e){}
+    }
+
+    const victoryEl=document.getElementById('victory');
+    const againBtn=document.getElementById('again');
+    const missEl=document.getElementById('miss');
+    const foundEl=document.getElementById('found');
+    const reshuffle=document.getElementById('reshuffle');
+
+    canvas.addEventListener('pointerdown',ev=>{
+      const r=canvas.getBoundingClientRect();
+      const x=ev.clientX-r.left, y=ev.clientY-r.top;
+      const t=hitTest(x,y);
+      if(!t){ misses++; missEl.textContent=String(misses); playWrong(); return; }
+      if(t.id===specialId){ found=true; foundEl.textContent='yes'; try{ victorySound.currentTime=0; victorySound.play().catch(()=>{});}catch(e){} victoryEl.classList.add('show'); }
+      else { t.removed=true; misses++; missEl.textContent=String(misses); playWrong(); }
+    });
+
+    againBtn.addEventListener('click',()=>{ victoryEl.classList.remove('show'); found=false; foundEl.textContent='no'; misses=0; missEl.textContent='0'; makeSprites(); });
+    reshuffle.addEventListener('click',()=>{ found=false; foundEl.textContent='no'; misses=0; missEl.textContent='0'; makeSprites(); });
+  </script>
+</body>
+</html>
